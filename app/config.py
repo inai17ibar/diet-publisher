@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     # OpenAI
     openai_api_key: str = ""
+    openai_model: str = "gpt-6-luna"
 
     # Server
     host: str = "0.0.0.0"

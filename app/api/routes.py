@@ -266,7 +266,8 @@ async def _generate_advice_safe(
     try:
         previous = await _recent_advices(session)
         return await generate_story_advice(summary, day_number, previous)
-    except Exception:
+    except Exception as exc:
+        logger.warning("daily_advice_fallback error_type=%s", type(exc).__name__)
         return None
 
 

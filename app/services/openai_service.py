@@ -1,18 +1,44 @@
-import base64
-import json
 import re
+from collections.abc import Iterable
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessageParam
 
 from app.config import settings
 from app.models.schemas import PFCData
 from app.services.meal_slots import missing_label, missing_meal_slots
 from app.services.weekly_review import WeekScore
 
+
 def _get_client() -> AsyncOpenAI:
     if not settings.openai_api_key:
         raise ValueError("OPENAI_API_KEY が未設定です")
     return AsyncOpenAI(api_key=settings.openai_api_key)
+
+
+async def _complete(
+    messages: Iterable[ChatCompletionMessageParam],
+    *,
+    max_completion_tokens: int,
+    json_output: bool = False,
+) -> str:
+    """Keep the GPT-6 Luna request and response checks shared across all five calls."""
+    options = {"response_format": {"type": "json_object"}} if json_output else {}
+    async with _get_client() as client:
+        response = await client.chat.completions.create(
+            model=settings.openai_model,
+            messages=messages,
+            reasoning_effort="none",
+            max_completion_tokens=max_completion_tokens,
+            **options,
+        )
+    if not response.choices:
+        raise ValueError("OpenAIから応答がありません")
+    choice = response.choices[0]
+    content = (choice.message.content or "").strip()
+    if choice.finish_reason != "stop" or not content:
+        raise ValueError("OpenAIから完全な回答を取得できませんでした")
+    return content
 
 
 WEEKDAY_LABELS = ["月", "火", "水", "木", "金", "土", "日"]
@@ -38,8 +64,7 @@ SYSTEM_PROMPT_PFC = """あなたは栄養管理の専門家です。
 
 async def analyze_meal_from_text(description: str) -> PFCData:
     """テキストから食事のPFCを分析"""
-    response = await _get_client().chat.completions.create(
-        model="gpt-4o",
+    content = await _complete(
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT_PFC},
             {
@@ -47,12 +72,11 @@ async def analyze_meal_from_text(description: str) -> PFCData:
                 "content": f"以下の食事のPFCとカロリーを推定してください：\n\n{description}",
             },
         ],
-        response_format={"type": "json_object"},
-        max_tokens=500,
+        json_output=True,
+        max_completion_tokens=500,
     )
 
-    result = json.loads(response.choices[0].message.content)
-    return PFCData(**result)
+    return PFCData.model_validate_json(content)
 
 
 async def analyze_meal_from_image(image_base64: str, additional_info: str = "") -> PFCData:
@@ -68,18 +92,16 @@ async def analyze_meal_from_image(image_base64: str, additional_info: str = "") 
         },
     ]
 
-    response = await _get_client().chat.completions.create(
-        model="gpt-4o",
+    content = await _complete(
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT_PFC},
             {"role": "user", "content": user_content},
         ],
-        response_format={"type": "json_object"},
-        max_tokens=500,
+        json_output=True,
+        max_completion_tokens=500,
     )
 
-    result = json.loads(response.choices[0].message.content)
-    return PFCData(**result)
+    return PFCData.model_validate_json(content)
 
 
 CAPTION_TEMPLATE = """以下の情報からダイエット記録用の投稿文を1つだけ作成してください。
@@ -118,13 +140,11 @@ async def generate_caption(
         calories=pfc.calories,
     )
 
-    response = await _get_client().chat.completions.create(
-        model="gpt-4o-mini",
+    caption = await _complete(
         messages=[{"role": "user", "content": prompt}],
-        max_tokens=200,
+        max_completion_tokens=200,
     )
 
-    caption = response.choices[0].message.content.strip()
     # Remove --- markers if present
     caption = re.sub(r"^---\n?", "", caption)
     caption = re.sub(r"\n?---$", "", caption)
@@ -171,16 +191,13 @@ async def generate_story_advice(
         lines.append("\n過去のひとこと（これらと被らないこと）:")
         lines.extend(f"- {a}" for a in previous_advices)
 
-    response = await _get_client().chat.completions.create(
-        model="gpt-4o",
+    advice = await _complete(
         messages=[
             {"role": "system", "content": ADVICE_SYSTEM_PROMPT},
             {"role": "user", "content": "\n".join(filter(None, lines))},
         ],
-        max_tokens=100,
-        temperature=1.1,
+        max_completion_tokens=100,
     )
-    advice = response.choices[0].message.content.strip()
     return advice.strip("「」\"'").splitlines()[0][:60]
 
 
@@ -240,15 +257,12 @@ async def generate_weekly_review(
         lines.append("\n過去の改善ポイント（同じ切り口を繰り返さないこと）:")
         lines.extend(f"- {c}" for c in previous_comments)
 
-    response = await _get_client().chat.completions.create(
-        model="gpt-4o",
+    comment = await _complete(
         messages=[
             {"role": "system", "content": WEEKLY_REVIEW_SYSTEM_PROMPT},
             {"role": "user", "content": "\n".join(lines)},
         ],
-        max_tokens=200,
-        temperature=1.0,
+        max_completion_tokens=200,
     )
-    comment = response.choices[0].message.content.strip()
     # 画像のカードは3行（約72文字）まで。それを超える分は描画時に省略される
     return comment.strip("「」\"'").replace("\n", " ")[:72]

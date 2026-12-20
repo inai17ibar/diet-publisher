@@ -182,7 +182,7 @@ GET  /api/v1/public/story/{file}    # Graph APIが画像を取得する公開URL
   - 食事区分は `tags`（"朝食" 等）を優先し、無ければ時刻から判定する（朝 04:00-10:59 / 昼 11:00-15:59 / 夜 16:00-03:59）。間食（`間食`/`おやつ` タグ）は3食に数えない
   - 手動生成の `/story/next`・`/story/image` はこの制限を受けない（自分で確認する用途のため）
 - 投稿は**Instagram公式Graph API**（Instagram API with Instagram Login）を使用。非公式ライブラリは使わない
-- 画像には**AIコーチの一言**が入る（gpt-4oが当日の実データから生成。過去の一言をプロンプトに渡し、毎日違う切り口になるようにしている）。一言は`/story/next`等の手動生成にも入る
+- 画像には**AIコーチの一言**が入る（GPT-6 Lunaが当日の実データから生成。過去の一言をプロンプトに渡し、毎日違う切り口になるようにしている）。一言は`/story/next`等の手動生成にも入る
 - `.github/workflows/story-publish.yml` が **1日3回（8/13/22時 JST）** `/story/publish` を叩き、サーバー側が記録の状態を見て投稿すべき日を選ぶ: ①21時以降で今日に記録があれば今日を投稿 ②今日が未投稿でも、昨日に記録があり未投稿なら昨日を投稿（翌朝入力パターンの救済）。冪等なので何度呼んでも二重投稿しない。GitHub Secrets に `DIET_PUBLISHER_API_KEY`（= `SECRET_KEY`）が必要。認証情報が未設定の間は `not_configured` を返すだけでcronは失敗しない
 - アクセストークンは投稿成功のたびに `refresh_access_token` で更新してDBに保存するため、**毎日投稿が動いている限り失効しない**（60日の期限切れ対策）
 
@@ -202,7 +202,7 @@ POST /api/v1/story/publish-weekly                 # 週の振り返りをスト�
   - タンパク質は135g達成の日数に応じた加点のみ
   - 記録できたかどうかは採点しない（週が締まったかは投稿の門番で見るため）
   - 配点は `app/services/weekly_review.py` の `BASE_POINTS` / `CALORIE_SWING` / `CALORIE_FULL_SWING_RATIO` / `POINTS_PROTEIN` で調整できる
-- **来週の改善ポイント**: gpt-4oが週の実データと採点結果から生成（点数や差分はPython側で決定的に計算し、AIには講評だけ書かせる）
+- **来週の改善ポイント**: GPT-6 Lunaが週の実データと採点結果から生成（点数や差分はPython側で決定的に計算し、AIには講評だけ書かせる）
 
 投稿するのは**日曜の3食がそろった週だけ**。日曜まで記録が入ったことを「週が締まった」合図とみなす。そろうまでは `waiting_for_sunday` を返し、日曜に何の食事が足りないかも返す。待たされた週は台帳に残らないので、あとから日曜の記録を足せば次のcronで投稿される（途中の曜日が抜けていても、日曜さえそろえば投稿する）。
 
@@ -239,6 +239,8 @@ POST /api/v1/story/publish-weekly                 # 週の振り返りをスト�
 - DB保存先: `/data/diet_app.db`
 
 ### Railwayで必要な設定
+
+OpenAIのモデル設定と投稿なしの確認手順は[モデル移行ガイド](docs/openai-model-migration.md)を参照。
 
 | 変数名 | 説明 | 必須 |
 | --- | --- | --- |
